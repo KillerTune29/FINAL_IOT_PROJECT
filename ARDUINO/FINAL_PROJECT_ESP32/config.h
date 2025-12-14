@@ -2,11 +2,11 @@
 #define CONFIG_H
 
 // WiFi credentials
-const char* WIFI_SSID = "GlobeAtHome_8C4C1_2.4";
-const char* WIFI_PASSWORD = "pK2qTvX2";
+const char* WIFI_SSID = "PLDTHOMEFIBRadd70";
+const char* WIFI_PASSWORD = "PLDTWIFI-5228f";
 
 // Flask server configuration
-const char* FLASK_SERVER = "http://192.168.254.179:5000";
+const char* FLASK_SERVER = "http://192.168.1.5:5000";
 
 // Serial configuration
 #define SERIAL_BAUD 115200
