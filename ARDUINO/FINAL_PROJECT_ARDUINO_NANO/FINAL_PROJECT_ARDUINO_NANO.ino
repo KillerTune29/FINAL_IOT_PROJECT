@@ -40,6 +40,7 @@ void loop() {
     bool alarmJustEnabled = (!previousAlarmState && currentAlarmState);
     
     // Handle IR sensor with alarm logic
+    // ONLY send messages when state actually changes or alarm is just enabled
     if (irStateChanged || alarmJustEnabled) {
         if (motionDetected && currentAlarmState) {
             devices.buzzerOn();
@@ -53,14 +54,9 @@ void loop() {
             devices.buzzerOff();
             Serial.println("IR_CLEARED");
         }
-    } else {
-        // Maintain buzzer state when no state change
-        if (currentAlarmState && motionDetected) {
-            devices.buzzerOn();
-        } else {
-            devices.buzzerOff();
-        }
     }
+    // Remove the "else" block that was maintaining buzzer state
+    // The buzzer will stay on/off based on the last command sent
     
     // Check LDR sensor periodically
     sensors.checkLDR(millis());
