@@ -42,19 +42,17 @@ void loop() {
     // Handle IR sensor with alarm logic
     // ONLY send messages when state actually changes or alarm is just enabled
     if (irStateChanged || alarmJustEnabled) {
-        if (motionDetected && currentAlarmState) {
-            devices.buzzerOn();
-            Serial.println("IR_DETECTED");
-            
-            // Auto-lock door if not already locked
-            if (devices.getLockAngle() != LOCK_CLOSE_ANGLE) {
-                devices.closeLock();
-            }
-        } else if (!motionDetected) {
-            devices.buzzerOff();
-            Serial.println("IR_CLEARED");
+    if (motionDetected && currentAlarmState) {
+        devices.buzzerOn();
+        Serial.println("IR_DETECTED");
+        if (devices.getLockAngle() != LOCK_CLOSE_ANGLE) {
+            devices.closeLock();
         }
+    } else if (!motionDetected && currentAlarmState) {  // ✅ Added alarm check
+        devices.buzzerOff();
+        Serial.println("IR_CLEARED");
     }
+}
     // Remove the "else" block that was maintaining buzzer state
     // The buzzer will stay on/off based on the last command sent
     

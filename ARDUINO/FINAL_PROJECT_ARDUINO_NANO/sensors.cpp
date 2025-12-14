@@ -9,6 +9,11 @@ SensorManager::SensorManager() {
 void SensorManager::init() {
     pinMode(IR_PIN, INPUT);
     pinMode(LDR_PIN, INPUT);
+    
+    // Read initial states to avoid false triggers
+    delay(50);
+    lastIRState = digitalRead(IR_PIN);
+    lastDaytimeState = (digitalRead(LDR_PIN) == LOW);
 }
 
 bool SensorManager::isDaytime() {

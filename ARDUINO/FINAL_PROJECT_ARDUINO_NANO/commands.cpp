@@ -7,6 +7,12 @@ CommandHandler::CommandHandler(DeviceController* dev, SensorManager* sens) {
 
 void CommandHandler::processCommand(String command) {
     command.trim();
+
+    // Ignore empty commands and comments (for keep-alive)
+    if (command.length() == 0 || command.startsWith("#")) {
+        return;
+    }
+
     command.toLowerCase();
     
     if (command == "open lock" || command == "unlock") {
@@ -22,18 +28,19 @@ void CommandHandler::processCommand(String command) {
         devices->turnLightOff();
     }
     else if (command == "auto light" || command == "auto light on") {
-        devices->setAutoLightMode(true);
-        
-        // Force immediate LDR check
-        bool isDaytime = sensors->isDaytime();
-        Serial.println(isDaytime ? "LDR_DAYTIME" : "LDR_NIGHTTIME");
-        
-        if (isDaytime) {
-            digitalWrite(LED_PIN, LOW);
-        } else {
-            digitalWrite(LED_PIN, HIGH);
-        }
+    devices->setAutoLightMode(true);
+    
+    // Force immediate LDR check AND update state
+    bool currentState = sensors->isDaytime();
+    sensors->updateDaytimeState(currentState);  // NEW: Update internal state
+    Serial.println(currentState ? "LDR_DAYTIME" : "LDR_NIGHTTIME");
+    
+    if (currentState) {
+        digitalWrite(LED_PIN, LOW);
+    } else {
+        digitalWrite(LED_PIN, HIGH);
     }
+}
     else if (command == "auto light off") {
         devices->setAutoLightMode(false);
     }

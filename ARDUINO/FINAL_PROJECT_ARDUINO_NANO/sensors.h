@@ -25,6 +25,10 @@ public:
     bool hasIRStateChanged();
     void updateIRState();
     int getIRState();
+
+    void updateDaytimeState(bool state) { lastDaytimeState = state; }
 };
+
+
 
 #endif
