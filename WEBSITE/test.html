@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Diagnostic</title>
+    <style>
+        body {
+            font-family: monospace;
+            background: #0f172a;
+            color: #e2e8f0;
+            padding: 20px;
+        }
+        .test {
+            background: #1e293b;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 8px;
+            border-left: 4px solid #64748b;
+        }
+        .test.success {
+            border-left-color: #10b981;
+        }
+        .test.fail {
+            border-left-color: #ef4444;
+        }
+        button {
+            background: #059669;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px 0;
+        }
+        pre {
+            background: #0f172a;
+            padding: 10px;
+            border-radius: 4px;
+            overflow-x: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔍 API Diagnostic Tool</h1>
+    <p>This will test your API connection from this device</p>
+    
+    <button onclick="runTests()">Run All Tests</button>
+    
+    <div id="results"></div>
+
+    <script>
+        const results = document.getElementById('results');
+
+        function log(message, type = 'info') {
+            const div = document.createElement('div');
+            div.className = `test ${type}`;
+            div.innerHTML = message;
+            results.appendChild(div);
+        }
+
+        function getAPIURL() {
+            const host = window.location.hostname;
+            const port = window.location.port;
+            
+            if (port === '5000') {
+                return `http://${host}:5000/api`;
+            }
+            if (window.location.protocol === 'file:') {
+                return 'http://localhost:5000/api';
+            }
+            return `http://${host}:5000/api`;
+        }
+
+        async function testConnection(url, name) {
+            try {
+                log(`Testing: ${name}<br>URL: <code>${url}</code>`, 'info');
+                
+                const start = Date.now();
+                const response = await fetch(url, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json'
+                    },
+                    mode: 'cors'
+                });
+                const time = Date.now() - start;
+                
+                const data = await response.json();
+                
+                log(`✅ ${name} - SUCCESS (${time}ms)<br><pre>${JSON.stringify(data, null, 2)}</pre>`, 'success');
+                return true;
+            } catch (error) {
+                log(`❌ ${name} - FAILED<br>Error: ${error.message}<br>Stack: <pre>${error.stack}</pre>`, 'fail');
+                return false;
+            }
+        }
+
+        async function runTests() {
+            results.innerHTML = '';
+            
+            const API_URL = getAPIURL();
+            
+            log(`<h3>Environment Info</h3>
+                Protocol: ${window.location.protocol}<br>
+                Hostname: ${window.location.hostname}<br>
+                Port: ${window.location.port}<br>
+                Full URL: ${window.location.href}<br>
+                Detected API: ${API_URL}`, 'info');
+
+            log(`<h3>Starting Tests...</h3>`, 'info');
+
+            // Test 1: Statistics
+            await testConnection(`${API_URL}/statistics`, 'Statistics Endpoint');
+            
+            // Test 2: Commands
+            await testConnection(`${API_URL}/commands?limit=10`, 'Commands Endpoint');
+            
+            // Test 3: Sensors
+            await testConnection(`${API_URL}/sensors?limit=10`, 'Sensors Endpoint');
+
+            log(`<h3>Tests Complete!</h3>`, 'info');
+        }
+
+        // Auto-run on load
+        setTimeout(runTests, 500);
+    </script>
+</body>
+</html>

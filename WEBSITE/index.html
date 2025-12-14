@@ -783,580 +783,775 @@
         </div>
     </div>
 
+    
+
+
     <script>
-        // Global variables
-        let ws;
-        let recognition;
-        let isRecording = false;
-        let isConnected = false;
-        let currentPage = 'control';
-        let databaseRefreshInterval;
-        let deviceStates = {
-            lock: false,
-            light: false,
-            autoLight: true,
-            alarm: true,
-            autoAlarm: true
-        };
         
-        const FLASK_SERVER = 'http://localhost:5000';
-        const API_URL = 'http://localhost:5000/api';
+    function getFlaskServerURL() {
+    const currentHost = window.location.hostname;
+    const currentPort = window.location.port;
+    
+    // If accessing via Flask server (port 5000)
+    if (currentPort === '5000') {
+        return `http://${currentHost}:5000`;
+    }
+    
+    // If accessing via file:// protocol
+    if (window.location.protocol === 'file:') {
+        return 'http://localhost:5000';
+    }
+    
+    // If accessing via different port (like Python HTTP server on 8000)
+    // Use the same host but port 5000 for Flask API
+    return `http://${currentHost}:5000`;
+}
 
-        // Page Navigation
-        function switchPage(pageName) {
-            currentPage = pageName;
-            
-            // Update nav items
-            document.querySelectorAll('.nav-item').forEach(item => {
-                item.classList.remove('active');
-            });
-            event.target.classList.add('active');
-            
-            // Update pages
-            document.querySelectorAll('.page').forEach(page => {
-                page.classList.remove('active');
-            });
-            
-            if (pageName === 'control') {
-                document.getElementById('controlPage').classList.add('active');
-                if (databaseRefreshInterval) {
-                    clearInterval(databaseRefreshInterval);
-                }
-            } else if (pageName === 'database') {
-                document.getElementById('databasePage').classList.add('active');
+// Auto-detected URLs
+const FLASK_SERVER = getFlaskServerURL();
+const API_URL = `${FLASK_SERVER}/api`;
+
+// Log for debugging
+console.log('🌐 Detected Flask Server:', FLASK_SERVER);
+console.log('📡 API URL:', API_URL);
+console.log('💻 Current location:', window.location.href);
+
+        // Global Variables
+       let ws;
+let recognition;
+let isRecording = false;
+let isConnected = false;
+let currentPage = 'control';
+let databaseRefreshInterval;
+let keepAliveInterval;
+let deviceStates = {
+    lock: false,
+    light: false,
+    autoLight: true,
+    alarm: true,
+    autoAlarm: true
+};
+
+
+// Get DOM elements
+const connectBtn = document.getElementById('connectBtn');
+const recordBtn = document.getElementById('recordBtn');
+const connectionStatus = document.getElementById('connectionStatus');
+const voiceStatus = document.getElementById('voiceStatus');
+const ldrStatus = document.getElementById('ldrStatus');
+const ldrStatusText = document.getElementById('ldrStatusText');
+const ldrValue = document.getElementById('ldrValue');
+const transcript = document.getElementById('transcript');
+const log = document.getElementById('log');
+const ipAddress = document.getElementById('ipAddress');
+const settingsToggle = document.getElementById('settingsToggle');
+const settingsPanel = document.getElementById('settingsPanel');
+const languageSelect = document.getElementById('languageSelect');
+const interimResults = document.getElementById('interimResults');
+const continuousMode = document.getElementById('continuousMode');
+const lockDevice = document.getElementById('lockDevice');
+const lightDevice = document.getElementById('lightDevice');
+const autoLightDevice = document.getElementById('autoLightDevice');
+const autoLightStatus = document.getElementById('autoLightStatus');
+const alarmDevice = document.getElementById('alarmDevice');
+const alarmStatus = document.getElementById('alarmStatus');
+const autoAlarmDevice = document.getElementById('autoAlarmDevice');
+const autoAlarmStatus = document.getElementById('autoAlarmStatus');
+
+// Set initial states
+autoLightDevice.classList.add('active');
+autoAlarmDevice.classList.add('active');
+alarmDevice.classList.add('active');
+
+// Settings toggle
+settingsToggle.addEventListener('click', () => {
+    settingsPanel.classList.toggle('show');
+});
+
+// Database Tab Switching
+function switchDatabaseTab(tabName) {
+    document.querySelectorAll('.tabs .tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    
+    event.target.classList.add('active');
+    document.getElementById(tabName).classList.add('active');
+}
+
+// Page Navigation
+function switchPage(pageName) {
+    currentPage = pageName;
+    
+    document.querySelectorAll('.nav-item').forEach(item => {
+        item.classList.remove('active');
+    });
+    event.target.classList.add('active');
+    
+    document.querySelectorAll('.page').forEach(page => {
+        page.classList.remove('active');
+    });
+    
+    if (pageName === 'control') {
+        document.getElementById('controlPage').classList.add('active');
+        if (databaseRefreshInterval) {
+            clearInterval(databaseRefreshInterval);
+            databaseRefreshInterval = null;
+        }
+    } else if (pageName === 'database') {
+        document.getElementById('databasePage').classList.add('active');
+        loadAllData();
+        if (databaseRefreshInterval) {
+            clearInterval(databaseRefreshInterval);
+        }
+        databaseRefreshInterval = setInterval(() => {
+            if (currentPage === 'database') {
                 loadAllData();
-                databaseRefreshInterval = setInterval(loadAllData, 10000);
+            }
+        }, 10000);
+    }
+}
+
+// WebSocket Connection Handler (SINGLE INSTANCE)
+connectBtn.addEventListener('click', () => {
+    const ip = ipAddress.value.trim();
+    if (!ip) {
+        addLog('Enter ESP32 IP address', 'error');
+        return;
+    }
+
+    if (isConnected) {
+        if (ws) {
+            ws.close();
+            if (keepAliveInterval) {
+                clearInterval(keepAliveInterval);
             }
         }
+        return;
+    }
 
-        // Database Tab Switching
-        function switchDatabaseTab(tabName) {
-            document.querySelectorAll('.tabs .tab').forEach(t => t.classList.remove('active'));
-            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    try {
+        addLog(`Connecting to ws://${ip}/ws`, '');
+        ws = new WebSocket(`ws://${ip}/ws`);
+
+        ws.onopen = () => {
+            isConnected = true;
+            connectionStatus.className = 'status-badge connected';
+            connectionStatus.innerHTML = '<span class="status-indicator"></span><span>Connected</span>';
+            connectBtn.textContent = 'Disconnect';
+            recordBtn.disabled = false;
+            ipAddress.disabled = true;
+            addLog('Connected to ESP32', '');
             
-            event.target.classList.add('active');
-            document.getElementById(tabName).classList.add('active');
+            // Set up keep-alive ping every 30 seconds
+            keepAliveInterval = setInterval(() => {
+                if (ws && ws.readyState === WebSocket.OPEN) {
+                    try {
+                        ws.send('');
+                    } catch (e) {
+                        console.error('Keep-alive failed:', e);
+                    }
+                }
+            }, 30000);
+        };
+
+        ws.onmessage = (event) => {
+            addLog(`← ${event.data}`, 'received');
+            updateDeviceStates(event.data);
+        };
+
+        ws.onerror = (error) => {
+            addLog('Connection error', 'error');
+            console.error('WebSocket error:', error);
+        };
+
+        ws.onclose = () => {
+            isConnected = false;
+            connectionStatus.className = 'status-badge disconnected';
+            connectionStatus.innerHTML = '<span class="status-indicator"></span><span>Disconnected</span>';
+            connectBtn.textContent = 'Connect to ESP32';
+            recordBtn.disabled = true;
+            ipAddress.disabled = false;
+            addLog('Disconnected', '');
+            
+            if (keepAliveInterval) {
+                clearInterval(keepAliveInterval);
+            }
+        };
+    } catch (error) {
+        addLog(`Error: ${error}`, 'error');
+    }
+});
+
+// Speech Recognition Setup
+if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+    addLog('Speech Recognition not supported', 'error');
+    voiceStatus.innerHTML = '<span class="status-indicator"></span><span>Not Supported</span>';
+} else {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    recognition = new SpeechRecognition();
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.lang = 'en-US';
+
+    languageSelect.addEventListener('change', () => {
+        recognition.lang = languageSelect.value;
+        addLog(`Language: ${languageSelect.value}`, '');
+    });
+
+    interimResults.addEventListener('change', () => {
+        recognition.interimResults = interimResults.checked;
+    });
+
+    continuousMode.addEventListener('change', () => {
+        recognition.continuous = continuousMode.checked;
+    });
+
+    recognition.onstart = () => {
+        isRecording = true;
+        recordBtn.innerHTML = '<span style="font-size: 24px">🔴</span><span>Listening...</span>';
+        recordBtn.classList.add('recording');
+        voiceStatus.className = 'status-badge listening';
+        voiceStatus.innerHTML = '<span class="status-indicator"></span><span>Listening</span>';
+        addLog('Listening for command', '');
+    };
+
+    recognition.onresult = (event) => {
+        const speechResult = event.results[0][0].transcript;
+        transcript.textContent = speechResult;
+        addLog(`Recognized: "${speechResult}"`, '');
+        sendCommand(speechResult);
+    };
+
+    recognition.onerror = (event) => {
+        addLog(`Error: ${event.error}`, 'error');
+        resetRecordButton();
+    };
+
+    recognition.onend = () => {
+        resetRecordButton();
+    };
+}
+
+function resetRecordButton() {
+    isRecording = false;
+    recordBtn.innerHTML = '<span style="font-size: 24px">🎤</span><span>Hold to Speak</span>';
+    recordBtn.classList.remove('recording');
+    if (isConnected) {
+        voiceStatus.className = 'status-badge';
+        voiceStatus.innerHTML = '<span class="status-indicator"></span><span>Ready</span>';
+    }
+}
+
+// Voice button events
+recordBtn.addEventListener('mousedown', () => {
+    if (recognition && !isRecording && isConnected) {
+        recognition.start();
+    }
+});
+
+recordBtn.addEventListener('mouseup', () => {
+    if (recognition && isRecording) {
+        recognition.stop();
+    }
+});
+
+recordBtn.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    if (recognition && !isRecording && isConnected) {
+        recognition.start();
+    }
+});
+
+recordBtn.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    if (recognition && isRecording) {
+        recognition.stop();
+    }
+});
+
+// Send command function
+function sendCommand(text) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+            ws.send(text);
+            addLog(`→ ${text}`, 'sent');
+            updateDeviceStatesFromCommand(text);
+        } catch (error) {
+            addLog(`Send error: ${error}`, 'error');
         }
+    } else {
+        addLog('Not connected', 'error');
+    }
+}
 
-        // Control Panel Code
-        const connectBtn = document.getElementById('connectBtn');
-        const recordBtn = document.getElementById('recordBtn');
-        const connectionStatus = document.getElementById('connectionStatus');
-        const voiceStatus = document.getElementById('voiceStatus');
-        const ldrStatus = document.getElementById('ldrStatus');
-        const ldrStatusText = document.getElementById('ldrStatusText');
-        const ldrValue = document.getElementById('ldrValue');
-        const transcript = document.getElementById('transcript');
-        const log = document.getElementById('log');
-        const ipAddress = document.getElementById('ipAddress');
-        const settingsToggle = document.getElementById('settingsToggle');
-        const settingsPanel = document.getElementById('settingsPanel');
-        const languageSelect = document.getElementById('languageSelect');
-        const interimResults = document.getElementById('interimResults');
-        const continuousMode = document.getElementById('continuousMode');
-        const lockDevice = document.getElementById('lockDevice');
-        const lightDevice = document.getElementById('lightDevice');
-        const autoLightDevice = document.getElementById('autoLightDevice');
-        const autoLightStatus = document.getElementById('autoLightStatus');
-        const alarmDevice = document.getElementById('alarmDevice');
-        const alarmStatus = document.getElementById('alarmStatus');
-        const autoAlarmDevice = document.getElementById('autoAlarmDevice');
-        const autoAlarmStatus = document.getElementById('autoAlarmStatus');
-
+// Update device states from command
+function updateDeviceStatesFromCommand(cmd) {
+    cmd = cmd.toLowerCase();
+    
+    if (cmd.includes('open lock') || cmd.includes('unlock')) {
+        deviceStates.lock = true;
+        lockDevice.classList.add('active');
+        lockDevice.querySelector('.device-status').textContent = 'Unlocked';
+        lockDevice.querySelector('.device-icon').textContent = '🔓';
+    } else if (cmd.includes('close lock') || cmd.includes('lock')) {
+        deviceStates.lock = false;
+        lockDevice.classList.remove('active');
+        lockDevice.querySelector('.device-status').textContent = 'Locked';
+        lockDevice.querySelector('.device-icon').textContent = '🔒';
+    }
+    
+    if (cmd.includes('open light') || cmd.includes('light on')) {
+        deviceStates.autoLight = false;
+        autoLightDevice.classList.remove('active');
+        autoLightStatus.textContent = 'Off';
+    } else if (cmd.includes('close light') || cmd.includes('light off')) {
+        deviceStates.autoLight = false;
+        autoLightDevice.classList.remove('active');
+        autoLightStatus.textContent = 'Off';
+    }
+    
+    if (cmd.includes('auto light on') || cmd === 'auto light') {
+        deviceStates.autoLight = true;
         autoLightDevice.classList.add('active');
+        autoLightStatus.textContent = 'On';
+    } else if (cmd.includes('auto light off')) {
+        deviceStates.autoLight = false;
+        autoLightDevice.classList.remove('active');
+        autoLightStatus.textContent = 'Off';
+    }
+    
+    if (cmd.includes('open alarm') || cmd.includes('alarm on')) {
+        deviceStates.autoAlarm = false;
+        autoAlarmDevice.classList.remove('active');
+        autoAlarmStatus.textContent = 'Off';
+    } else if (cmd.includes('close alarm') || cmd.includes('alarm off')) {
+        deviceStates.autoAlarm = false;
+        autoAlarmDevice.classList.remove('active');
+        autoAlarmStatus.textContent = 'Off';
+    }
+    
+    if (cmd.includes('auto alarm on') || cmd === 'auto alarm') {
+        deviceStates.autoAlarm = true;
         autoAlarmDevice.classList.add('active');
+        autoAlarmStatus.textContent = 'On';
+    } else if (cmd.includes('auto alarm off')) {
+        deviceStates.autoAlarm = false;
+        autoAlarmDevice.classList.remove('active');
+        autoAlarmStatus.textContent = 'Off';
+    }
+}
+
+// Update device states from ESP32 messages
+function updateDeviceStates(message) {
+    message = message.toUpperCase();
+    
+    if (message.includes('LOCK_OPENED')) {
+        deviceStates.lock = true;
+        lockDevice.classList.add('active');
+        lockDevice.querySelector('.device-status').textContent = 'Unlocked';
+        lockDevice.querySelector('.device-icon').textContent = '🔓';
+    } else if (message.includes('LOCK_CLOSED')) {
+        deviceStates.lock = false;
+        lockDevice.classList.remove('active');
+        lockDevice.querySelector('.device-status').textContent = 'Locked';
+        lockDevice.querySelector('.device-icon').textContent = '🔒';
+    }
+    
+    if (message.includes('LIGHT_ON')) {
+        deviceStates.light = true;
+        lightDevice.classList.add('active');
+        lightDevice.querySelector('.device-status').textContent = 'On';
+    } else if (message.includes('LIGHT_OFF')) {
+        deviceStates.light = false;
+        lightDevice.classList.remove('active');
+        lightDevice.querySelector('.device-status').textContent = 'Off';
+    }
+    
+    if (message.includes('AUTO_LIGHT_ON')) {
+        deviceStates.autoLight = true;
+        autoLightDevice.classList.add('active');
+        autoLightStatus.textContent = 'On';
+    } else if (message.includes('AUTO_LIGHT_OFF')) {
+        deviceStates.autoLight = false;
+        autoLightDevice.classList.remove('active');
+        autoLightStatus.textContent = 'Off';
+    }
+    
+    if (message.includes('ALARM_ON')) {
+        deviceStates.alarm = true;
         alarmDevice.classList.add('active');
+        alarmStatus.textContent = 'On';
+    } else if (message.includes('ALARM_OFF')) {
+        deviceStates.alarm = false;
+        alarmDevice.classList.remove('active');
+        alarmStatus.textContent = 'Off';
+    }
+    
+    if (message.includes('AUTO_ALARM_ON')) {
+        deviceStates.autoAlarm = true;
+        autoAlarmDevice.classList.add('active');
+        autoAlarmStatus.textContent = 'On';
+    } else if (message.includes('AUTO_ALARM_OFF')) {
+        deviceStates.autoAlarm = false;
+        autoAlarmDevice.classList.remove('active');
+        autoAlarmStatus.textContent = 'Off';
+    }
+    
+    if (message.includes('LDR_DAYTIME')) {
+        ldrStatus.className = 'status-badge daytime';
+        ldrStatusText.textContent = 'Daytime';
+        ldrValue.textContent = 'Light Detected';
+        
+        if (deviceStates.autoLight) {
+            deviceStates.light = false;
+            lightDevice.classList.remove('active');
+            lightDevice.querySelector('.device-status').textContent = 'Off (Auto)';
+        }
+        
+        if (deviceStates.autoAlarm) {
+            deviceStates.alarm = false;
+            alarmDevice.classList.remove('active');
+            alarmStatus.textContent = 'Off (Auto)';
+        }
+    } else if (message.includes('LDR_NIGHTTIME')) {
+        ldrStatus.className = 'status-badge nighttime';
+        ldrStatusText.textContent = 'Nighttime';
+        ldrValue.textContent = 'Dark';
+        
+        if (deviceStates.autoLight) {
+            deviceStates.light = true;
+            lightDevice.classList.add('active');
+            lightDevice.querySelector('.device-status').textContent = 'On (Auto)';
+        }
+        
+        if (deviceStates.autoAlarm) {
+            deviceStates.alarm = true;
+            alarmDevice.classList.add('active');
+            alarmStatus.textContent = 'On (Auto)';
+        }
+    }
+}
 
-        settingsToggle.addEventListener('click', () => {
-            settingsPanel.classList.toggle('show');
+// Device button click handlers
+lockDevice.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (deviceStates.lock) {
+        sendCommand('close lock');
+    } else {
+        sendCommand('open lock');
+    }
+    return false;
+});
+
+lightDevice.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (deviceStates.light) {
+        sendCommand('close light');
+    } else {
+        sendCommand('open light');
+    }
+    return false;
+});
+
+autoLightDevice.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (deviceStates.autoLight) {
+        sendCommand('auto light off');
+    } else {
+        sendCommand('auto light on');
+    }
+    return false;
+});
+
+alarmDevice.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (deviceStates.alarm) {
+        sendCommand('close alarm');
+    } else {
+        sendCommand('open alarm');
+    }
+    return false;
+});
+
+autoAlarmDevice.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (deviceStates.autoAlarm) {
+        sendCommand('auto alarm off');
+    } else {
+        sendCommand('auto alarm on');
+    }
+    return false;
+});
+
+// Log function
+function addLog(msg, type) {
+    const entry = document.createElement('div');
+    entry.className = `log-entry ${type}`;
+    const timestamp = new Date().toLocaleTimeString();
+    entry.textContent = `[${timestamp}] ${msg}`;
+    log.insertBefore(entry, log.firstChild);
+    
+    while (log.children.length > 50) {
+        log.removeChild(log.lastChild);
+    }
+}
+
+// Database Functions with Mobile Support
+async function loadStatistics() {
+    try {
+        console.log('📊 Loading statistics from:', `${API_URL}/statistics`);
+        
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+        
+        const response = await fetch(`${API_URL}/statistics`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            mode: 'cors',
+            signal: controller.signal
         });
-
-        // Speech Recognition Setup
-        if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-            addLog('Speech Recognition not supported', 'error');
-            voiceStatus.innerHTML = '<span class="status-indicator"></span><span>Not Supported</span>';
+        
+        clearTimeout(timeoutId);
+        
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+        
+        const data = await response.json();
+        console.log('✅ Statistics loaded:', data);
+        
+        if (data.success) {
+            const cmdStats = data.command_statistics || {};
+            const sensorStats = data.sensor_statistics || {};
+            
+            let totalCommands = 0;
+            Object.values(cmdStats).forEach(count => totalCommands += count);
+            
+            let totalSensors = 0;
+            Object.values(sensorStats).forEach(events => {
+                Object.values(events).forEach(count => totalSensors += count);
+            });
+            
+            document.getElementById('totalCommands').textContent = totalCommands;
+            document.getElementById('totalSensors').textContent = totalSensors;
+            document.getElementById('voiceCommands').textContent = cmdStats.voice || 0;
+            document.getElementById('webCommands').textContent = cmdStats.web || 0;
+        }
+    } catch (error) {
+        console.error('❌ Error loading statistics:', error);
+        if (error.name === 'AbortError') {
+            showError('Request timeout - check your network connection');
         } else {
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-            recognition = new SpeechRecognition();
-            recognition.continuous = false;
-            recognition.interimResults = false;
-            recognition.lang = 'en-US';
-
-            languageSelect.addEventListener('change', () => {
-                recognition.lang = languageSelect.value;
-                addLog(`Language: ${languageSelect.value}`, '');
-            });
-
-            interimResults.addEventListener('change', () => {
-                recognition.interimResults = interimResults.checked;
-            });
-
-            continuousMode.addEventListener('change', () => {
-                recognition.continuous = continuousMode.checked;
-            });
-
-            recognition.onstart = () => {
-                isRecording = true;
-                recordBtn.innerHTML = '<span style="font-size: 24px">🔴</span><span>Listening...</span>';
-                recordBtn.classList.add('recording');
-                voiceStatus.className = 'status-badge listening';
-                voiceStatus.innerHTML = '<span class="status-indicator"></span><span>Listening</span>';
-                addLog('Listening for command', '');
-            };
-
-            recognition.onresult = (event) => {
-                const speechResult = event.results[0][0].transcript;
-                transcript.textContent = speechResult;
-                addLog(`Recognized: "${speechResult}"`, '');
-                sendCommand(speechResult);
-            };
-
-            recognition.onerror = (event) => {
-                addLog(`Error: ${event.error}`, 'error');
-                resetRecordButton();
-            };
-
-            recognition.onend = () => {
-                resetRecordButton();
-            };
+            showError(`Failed to load statistics: ${error.message}`);
         }
+    }
+}
 
-        function resetRecordButton() {
-            isRecording = false;
-            recordBtn.innerHTML = '<span style="font-size: 24px">🎤</span><span>Hold to Speak</span>';
-            recordBtn.classList.remove('recording');
-            if (isConnected) {
-                voiceStatus.className = 'status-badge';
-                voiceStatus.innerHTML = '<span class="status-indicator"></span><span>Ready</span>';
-            }
+async function loadCommands() {
+    try {
+        console.log('📝 Loading commands from:', `${API_URL}/commands?limit=100`);
+        
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
+        
+        const response = await fetch(`${API_URL}/commands?limit=100`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            mode: 'cors',
+            signal: controller.signal
+        });
+        
+        clearTimeout(timeoutId);
+        
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
-
-        connectBtn.addEventListener('click', () => {
-            const ip = ipAddress.value.trim();
-            if (!ip) {
-                addLog('Enter ESP32 IP address', 'error');
+        
+        const data = await response.json();
+        console.log('✅ Commands loaded:', data.commands?.length || 0, 'entries');
+        
+        if (data.success) {
+            const commandsDiv = document.getElementById('commands');
+            
+            if (!data.commands || data.commands.length === 0) {
+                commandsDiv.innerHTML = '<p style="text-align: center; color: #94a3b8; padding: 40px;">No commands logged yet</p>';
                 return;
             }
+            
+            let html = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Timestamp</th>
+                            <th>Command</th>
+                            <th>Source</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+            
+            data.commands.forEach(cmd => {
+                html += `
+                    <tr>
+                        <td>#${cmd.id}</td>
+                        <td>${cmd.timestamp}</td>
+                        <td><strong>${cmd.command}</strong></td>
+                        <td><span class="badge ${cmd.source}">${cmd.source}</span></td>
+                        <td>${cmd.status}</td>
+                    </tr>
+                `;
+            });
+            
+            html += '</tbody></table>';
+            commandsDiv.innerHTML = html;
+        }
+    } catch (error) {
+        console.error('❌ Error loading commands:', error);
+        const commandsDiv = document.getElementById('commands');
+        if (error.name === 'AbortError') {
+            commandsDiv.innerHTML = '<p style="text-align: center; color: #fca5a5; padding: 40px;">⏱️ Request timeout - check your network connection</p>';
+        } else {
+            commandsDiv.innerHTML = `<p style="text-align: center; color: #fca5a5; padding: 40px;">❌ Error: ${error.message}</p>`;
+        }
+    }
+}
 
-            if (isConnected) {
-                if (ws) ws.close();
+async function loadSensors() {
+    try {
+        console.log('🔍 Loading sensors from:', `${API_URL}/sensors?limit=100`);
+        
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 10000);
+        
+        const response = await fetch(`${API_URL}/sensors?limit=100`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            mode: 'cors',
+            signal: controller.signal
+        });
+        
+        clearTimeout(timeoutId);
+        
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+        }
+        
+        const data = await response.json();
+        console.log('✅ Sensors loaded:', data.sensors?.length || 0, 'entries');
+        
+        if (data.success) {
+            const sensorsDiv = document.getElementById('sensors');
+            
+            if (!data.sensors || data.sensors.length === 0) {
+                sensorsDiv.innerHTML = '<p style="text-align: center; color: #94a3b8; padding: 40px;">No sensor events logged yet</p>';
                 return;
             }
-
-            try {
-                addLog(`Connecting to ws://${ip}/ws`, '');
-                ws = new WebSocket(`ws://${ip}/ws`);
-
-                ws.onopen = () => {
-                    isConnected = true;
-                    connectionStatus.className = 'status-badge connected';
-                    connectionStatus.innerHTML = '<span class="status-indicator"></span><span>Connected</span>';
-                    connectBtn.textContent = 'Disconnect';
-                    recordBtn.disabled = false;
-                    ipAddress.disabled = true;
-                    addLog('Connected to ESP32', '');
-                };
-
-                ws.onmessage = (event) => {
-                    addLog(`← ${event.data}`, 'received');
-                    updateDeviceStates(event.data);
-                };
-
-                ws.onerror = () => {
-                    addLog('Connection error', 'error');
-                };
-
-                ws.onclose = () => {
-                    isConnected = false;
-                    connectionStatus.className = 'status-badge disconnected';
-                    connectionStatus.innerHTML = '<span class="status-indicator"></span><span>Disconnected</span>';
-                    connectBtn.textContent = 'Connect to ESP32';
-                    recordBtn.disabled = true;
-                    ipAddress.disabled = false;
-                    addLog('Disconnected', '');
-                };
-            } catch (error) {
-                addLog(`Error: ${error}`, 'error');
-            }
-        });
-
-        recordBtn.addEventListener('mousedown', () => {
-            if (recognition && !isRecording && isConnected) {
-                recognition.start();
-            }
-        });
-
-        recordBtn.addEventListener('mouseup', () => {
-            if (recognition && isRecording) {
-                recognition.stop();
-            }
-        });
-
-        recordBtn.addEventListener('touchstart', (e) => {
-            e.preventDefault();
-            if (recognition && !isRecording && isConnected) {
-                recognition.start();
-            }
-        });
-
-        recordBtn.addEventListener('touchend', (e) => {
-            e.preventDefault();
-            if (recognition && isRecording) {
-                recognition.stop();
-            }
-        });
-
-        function sendCommand(text) {
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                try {
-                    ws.send(text);
-                    addLog(`→ ${text}`, 'sent');
-                    updateDeviceStatesFromCommand(text);
-                } catch (error) {
-                    addLog(`Send error: ${error}`, 'error');
-                }
-            } else {
-                addLog('Not connected', 'error');
-            }
+            
+            let html = `
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Timestamp</th>
+                            <th>Sensor</th>
+                            <th>Event</th>
+                            <th>Details</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+            `;
+            
+            data.sensors.forEach(sensor => {
+                html += `
+                    <tr>
+                        <td>#${sensor.id}</td>
+                        <td>${sensor.timestamp}</td>
+                        <td><strong>${sensor.sensor_name}</strong></td>
+                        <td><span class="badge ${sensor.event_type}">${sensor.event_type}</span></td>
+                        <td>${sensor.details || '-'}</td>
+                    </tr>
+                `;
+            });
+            
+            html += '</tbody></table>';
+            sensorsDiv.innerHTML = html;
         }
-
-        function updateDeviceStatesFromCommand(cmd) {
-            cmd = cmd.toLowerCase();
-            
-            if (cmd.includes('open lock') || cmd.includes('unlock')) {
-                deviceStates.lock = true;
-                lockDevice.classList.add('active');
-                lockDevice.querySelector('.device-status').textContent = 'Unlocked';
-                lockDevice.querySelector('.device-icon').textContent = '🔓';
-            } else if (cmd.includes('close lock') || cmd.includes('lock')) {
-                deviceStates.lock = false;
-                lockDevice.classList.remove('active');
-                lockDevice.querySelector('.device-status').textContent = 'Locked';
-                lockDevice.querySelector('.device-icon').textContent = '🔒';
-            }
-            
-            if (cmd.includes('open light') || cmd.includes('light on')) {
-                deviceStates.autoLight = false;
-                autoLightDevice.classList.remove('active');
-                autoLightStatus.textContent = 'Off';
-            } else if (cmd.includes('close light') || cmd.includes('light off')) {
-                deviceStates.autoLight = false;
-                autoLightDevice.classList.remove('active');
-                autoLightStatus.textContent = 'Off';
-            }
-            
-            if (cmd.includes('auto light on') || cmd === 'auto light') {
-                deviceStates.autoLight = true;
-                autoLightDevice.classList.add('active');
-                autoLightStatus.textContent = 'On';
-            } else if (cmd.includes('auto light off')) {
-                deviceStates.autoLight = false;
-                autoLightDevice.classList.remove('active');
-                autoLightStatus.textContent = 'Off';
-            }
-            
-            if (cmd.includes('open alarm') || cmd.includes('alarm on')) {
-                deviceStates.autoAlarm = false;
-                autoAlarmDevice.classList.remove('active');
-                autoAlarmStatus.textContent = 'Off';
-            } else if (cmd.includes('close alarm') || cmd.includes('alarm off')) {
-                deviceStates.autoAlarm = false;
-                autoAlarmDevice.classList.remove('active');
-                autoAlarmStatus.textContent = 'Off';
-            }
-            
-            if (cmd.includes('auto alarm on') || cmd === 'auto alarm') {
-                deviceStates.autoAlarm = true;
-                autoAlarmDevice.classList.add('active');
-                autoAlarmStatus.textContent = 'On';
-            } else if (cmd.includes('auto alarm off')) {
-                deviceStates.autoAlarm = false;
-                autoAlarmDevice.classList.remove('active');
-                autoAlarmStatus.textContent = 'Off';
-            }
+    } catch (error) {
+        console.error('❌ Error loading sensors:', error);
+        const sensorsDiv = document.getElementById('sensors');
+        if (error.name === 'AbortError') {
+            sensorsDiv.innerHTML = '<p style="text-align: center; color: #fca5a5; padding: 40px;">⏱️ Request timeout - check your network connection</p>';
+        } else {
+            sensorsDiv.innerHTML = `<p style="text-align: center; color: #fca5a5; padding: 40px;">❌ Error: ${error.message}<br><br>Make sure Flask server is running and accessible at:<br><code style="color: #3b82f6;">${API_URL}</code></p>`;
         }
+    }
+}
 
-        function updateDeviceStates(message) {
-            message = message.toUpperCase();
-            
-            if (message.includes('LOCK_OPENED')) {
-                deviceStates.lock = true;
-                lockDevice.classList.add('active');
-                lockDevice.querySelector('.device-status').textContent = 'Unlocked';
-                lockDevice.querySelector('.device-icon').textContent = '🔓';
-            } else if (message.includes('LOCK_CLOSED')) {
-                deviceStates.lock = false;
-                lockDevice.classList.remove('active');
-                lockDevice.querySelector('.device-status').textContent = 'Locked';
-                lockDevice.querySelector('.device-icon').textContent = '🔒';
-            }
-            
-            if (message.includes('LIGHT_ON')) {
-                deviceStates.light = true;
-                lightDevice.classList.add('active');
-                lightDevice.querySelector('.device-status').textContent = 'On';
-            } else if (message.includes('LIGHT_OFF')) {
-                deviceStates.light = false;
-                lightDevice.classList.remove('active');
-                lightDevice.querySelector('.device-status').textContent = 'Off';
-            }
-            
-            if (message.includes('AUTO_LIGHT_ON')) {
-                deviceStates.autoLight = true;
-                autoLightDevice.classList.add('active');
-                autoLightStatus.textContent = 'On';
-            } else if (message.includes('AUTO_LIGHT_OFF')) {
-                deviceStates.autoLight = false;
-                autoLightDevice.classList.remove('active');
-                autoLightStatus.textContent = 'Off';
-            }
-            
-            if (message.includes('ALARM_ON')) {
-                deviceStates.alarm = true;
-                alarmDevice.classList.add('active');
-                alarmStatus.textContent = 'On';
-            } else if (message.includes('ALARM_OFF')) {
-                deviceStates.alarm = false;
-                alarmDevice.classList.remove('active');
-                alarmStatus.textContent = 'Off';
-            }
-            
-            if (message.includes('AUTO_ALARM_ON')) {
-                deviceStates.autoAlarm = true;
-                autoAlarmDevice.classList.add('active');
-                autoAlarmStatus.textContent = 'On';
-            } else if (message.includes('AUTO_ALARM_OFF')) {
-                deviceStates.autoAlarm = false;
-                autoAlarmDevice.classList.remove('active');
-                autoAlarmStatus.textContent = 'Off';
-            }
-            
-            if (message.includes('LDR_DAYTIME')) {
-                ldrStatus.className = 'status-badge daytime';
-                ldrStatusText.textContent = 'Daytime';
-                ldrValue.textContent = 'Light Detected';
-                
-                if (deviceStates.autoLight) {
-                    deviceStates.light = false;
-                    lightDevice.classList.remove('active');
-                    lightDevice.querySelector('.device-status').textContent = 'Off (Auto)';
-                }
-                
-                if (deviceStates.autoAlarm) {
-                    deviceStates.alarm = false;
-                    alarmDevice.classList.remove('active');
-                    alarmStatus.textContent = 'Off (Auto)';
-                }
-            } else if (message.includes('LDR_NIGHTTIME')) {
-                ldrStatus.className = 'status-badge nighttime';
-                ldrStatusText.textContent = 'Nighttime';
-                ldrValue.textContent = 'Dark';
-                
-                if (deviceStates.autoLight) {
-                    deviceStates.light = true;
-                    lightDevice.classList.add('active');
-                    lightDevice.querySelector('.device-status').textContent = 'On (Auto)';
-                }
-                
-                if (deviceStates.autoAlarm) {
-                    deviceStates.alarm = true;
-                    alarmDevice.classList.add('active');
-                    alarmStatus.textContent = 'On (Auto)';
-                }
-            }
-        }
+function showError(message) {
+    console.error('🚨', message);
+    const errorMsg = document.getElementById('errorMsg');
+    if (errorMsg) {
+        errorMsg.textContent = message;
+        errorMsg.style.display = 'block';
+        setTimeout(() => {
+            errorMsg.style.display = 'none';
+        }, 5000);
+    }
+}
 
-        function addLog(msg, type) {
-            const entry = document.createElement('div');
-            entry.className = `log-entry ${type}`;
-            const timestamp = new Date().toLocaleTimeString();
-            entry.textContent = `[${timestamp}] ${msg}`;
-            log.insertBefore(entry, log.firstChild);
-            
-            while (log.children.length > 50) {
-                log.removeChild(log.lastChild);
-            }
-        }
+function loadAllData() {
+    console.log('🔄 Refreshing all data...');
+    loadStatistics();
+    loadCommands();
+    loadSensors();
+}
 
-        lockDevice.addEventListener('click', () => {
-            if (deviceStates.lock) {
-                sendCommand('close lock');
-            } else {
-                sendCommand('open lock');
-            }
+// Test API connectivity on page load
+async function testAPIConnection() {
+    try {
+        console.log('🧪 Testing API connection to:', API_URL);
+        const response = await fetch(`${API_URL}/statistics`, {
+            method: 'GET',
+            headers: { 'Accept': 'application/json' },
+            mode: 'cors'
         });
-
-        lightDevice.addEventListener('click', () => {
-            if (deviceStates.light) {
-                sendCommand('close light');
-            } else {
-                sendCommand('open light');
-            }
-        });
-
-        autoLightDevice.addEventListener('click', () => {
-            if (deviceStates.autoLight) {
-                sendCommand('auto light off');
-            } else {
-                sendCommand('auto light on');
-            }
-        });
-
-        alarmDevice.addEventListener('click', () => {
-            if (deviceStates.alarm) {
-                sendCommand('close alarm');
-            } else {
-                sendCommand('open alarm');
-            }
-        });
-
-        autoAlarmDevice.addEventListener('click', () => {
-            if (deviceStates.autoAlarm) {
-                sendCommand('auto alarm off');
-            } else {
-                sendCommand('auto alarm on');
-            }
-        });
-
-        // Database Functions
-        async function loadStatistics() {
-            try {
-                const response = await fetch(`${API_URL}/statistics`);
-                const data = await response.json();
-                
-                if (data.success) {
-                    const cmdStats = data.command_statistics;
-                    const sensorStats = data.sensor_statistics;
-                    
-                    let totalCommands = 0;
-                    Object.values(cmdStats).forEach(count => totalCommands += count);
-                    
-                    let totalSensors = 0;
-                    Object.values(sensorStats).forEach(events => {
-                        Object.values(events).forEach(count => totalSensors += count);
-                    });
-                    
-                    document.getElementById('totalCommands').textContent = totalCommands;
-                    document.getElementById('totalSensors').textContent = totalSensors;
-                    document.getElementById('voiceCommands').textContent = cmdStats.voice || 0;
-                    document.getElementById('webCommands').textContent = cmdStats.web || 0;
-                }
-            } catch (error) {
-                console.error('Error loading statistics:', error);
-                showError('Failed to load statistics');
-            }
+        
+        if (response.ok) {
+            console.log('✅ API connection successful!');
+            return true;
+        } else {
+            console.error('❌ API returned error:', response.status);
+            return false;
         }
+    } catch (error) {
+        console.error('❌ API connection failed:', error);
+        showError(`Cannot connect to Flask server at ${API_URL}`);
+        return false;
+    }
+}
 
-        async function loadCommands() {
-            try {
-                const response = await fetch(`${API_URL}/commands?limit=100`);
-                const data = await response.json();
-                
-                if (data.success) {
-                    const commandsDiv = document.getElementById('commands');
-                    
-                    if (data.commands.length === 0) {
-                        commandsDiv.innerHTML = '<p style="text-align: center; color: #94a3b8;">No commands logged yet</p>';
-                        return;
-                    }
-                    
-                    let html = `
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Timestamp</th>
-                                    <th>Command</th>
-                                    <th>Source</th>
-                                    <th>Status</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                    `;
-                    
-                    data.commands.forEach(cmd => {
-                        html += `
-                            <tr>
-                                <td>#${cmd.id}</td>
-                                <td>${cmd.timestamp}</td>
-                                <td><strong>${cmd.command}</strong></td>
-                                <td><span class="badge ${cmd.source}">${cmd.source}</span></td>
-                                <td>${cmd.status}</td>
-                            </tr>
-                        `;
-                    });
-                    
-                    html += '</tbody></table>';
-                    commandsDiv.innerHTML = html;
-                }
-            } catch (error) {
-                console.error('Error loading commands:', error);
-                showError('Failed to load commands');
-            }
-        }
+// Run connectivity test when page loads
+setTimeout(() => {
+    testAPIConnection();
+}, 500);
 
-        async function loadSensors() {
-            try {
-                const response = await fetch(`${API_URL}/sensors?limit=100`);
-                const data = await response.json();
-                
-                if (data.success) {
-                    const sensorsDiv = document.getElementById('sensors');
-                    
-                    if (data.sensors.length === 0) {
-                        sensorsDiv.innerHTML = '<p style="text-align: center; color: #94a3b8;">No sensor events logged yet</p>';
-                        return;
-                    }
-                    
-                    let html = `
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>ID</th>
-                                    <th>Timestamp</th>
-                                    <th>Sensor</th>
-                                    <th>Event</th>
-                                    <th>Details</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                    `;
-                    
-                    data.sensors.forEach(sensor => {
-                        html += `
-                            <tr>
-                                <td>#${sensor.id}</td>
-                                <td>${sensor.timestamp}</td>
-                                <td><strong>${sensor.sensor_name}</strong></td>
-                                <td><span class="badge ${sensor.event_type}">${sensor.event_type}</span></td>
-                                <td>${sensor.details || '-'}</td>
-                            </tr>
-                        `;
-                    });
-                    
-                    html += '</tbody></table>';
-                    sensorsDiv.innerHTML = html;
-                }
-            } catch (error) {
-                console.error('Error loading sensors:', error);
-                showError('Failed to load sensor events');
-            }
-        }
-
-        function showError(message) {
-            const errorMsg = document.getElementById('errorMsg');
-            errorMsg.textContent = message;
-            errorMsg.style.display = 'block';
-            setTimeout(() => {
-                errorMsg.style.display = 'none';
-            }, 5000);
-        }
-
-        function loadAllData() {
-            loadStatistics();
-            loadCommands();
-            loadSensors();
-        }
+// Prevent page unload from closing WebSocket accidentally
+window.addEventListener('beforeunload', (e) => {
+    if (isConnected && ws) {
+        // Optional: close on actual page unload
+        // ws.close();
+    }
+});
     </script>
 </body>
 </html>
