@@ -943,14 +943,15 @@ connectBtn.addEventListener('click', () => {
             
             // Set up keep-alive ping every 30 seconds
             keepAliveInterval = setInterval(() => {
-                if (ws && ws.readyState === WebSocket.OPEN) {
-                    try {
-                        ws.send('');
-                    } catch (e) {
-                        console.error('Keep-alive failed:', e);
-                    }
-                }
-            }, 30000);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+            // Send a comment that won't be processed as command
+            ws.send('# keepalive');
+        } catch (e) {
+            console.error('Keep-alive failed:', e);
+        }
+    }
+}, 30000);
         };
 
         ws.onmessage = (event) => {
