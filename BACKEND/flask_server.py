@@ -35,7 +35,7 @@ db = SmartHomeDatabase()
 setup_routes(app, db)
 
 # Serve static files from WEBSITE directory
-WEBSITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'WEBSITE')
+WEBSITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'MOBILE')
 
 @app.route('/')
 def serve_index():
