@@ -30,24 +30,25 @@ void SerialComm::sendCommand(String command) {
 }
 
 void SerialComm::parseSensorMessage(String message, String& sensor, String& event, String& details) {
+    message.trim();
     message.toUpperCase();
     
-    if (message.indexOf("IR_DETECTED") >= 0) {
+    if (message == "IR_DETECTED") {
         sensor = "IR";
         event = "detected";
         details = "Motion detected";
     }
-    else if (message.indexOf("IR_CLEARED") >= 0) {
+    else if (message == "IR_CLEARED") {
         sensor = "IR";
         event = "cleared";
         details = "No motion";
     }
-    else if (message.indexOf("LDR_DAYTIME") >= 0) {
+    else if (message == "LDR_DAYTIME") {
         sensor = "LDR";
         event = "daytime";
         details = "Light detected";
     }
-    else if (message.indexOf("LDR_NIGHTTIME") >= 0) {
+    else if (message == "LDR_NIGHTTIME") {
         sensor = "LDR";
         event = "nighttime";
         details = "Dark environment";

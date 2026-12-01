@@ -13,84 +13,63 @@ String command = "";
 // Track previous alarm state to detect when it's newly enabled
 bool previousAlarmState = false;
 
+// Reads serial without blocking: collects characters until a newline.
+void readSerial() {
+    while (Serial.available()) {
+        char c = Serial.read();
+        if (c == '\n') {
+            commandHandler.processCommand(command);
+            command = "";
+        } else if (c != '\r' && command.length() < MAX_COMMAND_LEN) {
+            command += c;
+        }
+    }
+}
+
 void setup() {
     Serial.begin(SERIAL_BAUD);
     Serial.setTimeout(SERIAL_TIMEOUT);
-    
+    command.reserve(MAX_COMMAND_LEN + 1);
+
     devices.init();
     sensors.init();
-    
-    // Initialize previous state
+
+    // Auto modes are on at boot, so light/alarm must match the LDR right away
+    // (before, nothing happened until the first day/night change).
+    commandHandler.applyAutoModes();
     previousAlarmState = devices.isAlarmEnabled();
-    
+
     delay(100);
+    commandHandler.printStatus();   // tells the ESP32/website the real state after a reset
 }
 
 void loop() {
-    // Check for commands from ESP32
-    if (Serial.available()) {
-        command = Serial.readStringUntil('\n');
-        commandHandler.processCommand(command);
+    readSerial();
+
+    // LDR: one place reports the change AND reacts to it
+    if (sensors.updateLDR(millis())) {
+        Serial.println(sensors.isDaytime() ? F("LDR_DAYTIME") : F("LDR_NIGHTTIME"));
+        commandHandler.applyAutoModes();
     }
-    
-    // Get current states
+
+    // IR + alarm: only talk when the IR state changes or the alarm was just enabled
     bool currentAlarmState = devices.isAlarmEnabled();
-    bool motionDetected = sensors.isMotionDetected();
     bool irStateChanged = sensors.hasIRStateChanged();
     bool alarmJustEnabled = (!previousAlarmState && currentAlarmState);
-    
-    // Handle IR sensor with alarm logic
-    // ONLY send messages when state actually changes or alarm is just enabled
-    if (irStateChanged || alarmJustEnabled) {
-    if (motionDetected && currentAlarmState) {
-        devices.buzzerOn();
-        Serial.println("IR_DETECTED");
-        if (devices.getLockAngle() != LOCK_CLOSE_ANGLE) {
-            devices.closeLock();
-        }
-    } else if (!motionDetected && currentAlarmState) {  // ✅ Added alarm check
-        devices.buzzerOff();
-        Serial.println("IR_CLEARED");
-    }
-}
-    // Remove the "else" block that was maintaining buzzer state
-    // The buzzer will stay on/off based on the last command sent
-    
-    // Check LDR sensor periodically
-    sensors.checkLDR(millis());
-    
-    // Handle auto modes based on LDR
-    if (sensors.hasLDRStateChanged()) {
-        bool isDaytime = sensors.isDaytime();
-        
-        // Handle auto light mode
-        if (devices.getAutoLightMode()) {
-            if (isDaytime) {
-                digitalWrite(LED_PIN, LOW);
-            } else {
-                digitalWrite(LED_PIN, HIGH);
+
+    if (currentAlarmState && (irStateChanged || alarmJustEnabled)) {
+        if (sensors.isMotionDetected()) {
+            devices.buzzerOn();
+            Serial.println(F("IR_DETECTED"));
+            if (devices.getLockAngle() != LOCK_CLOSE_ANGLE) {
+                devices.closeLock();
             }
-        }
-        
-        // Handle auto alarm mode
-        if (devices.getAutoAlarmMode()) {
-            devices.setAlarmEnabled(!isDaytime);
-            if (isDaytime) {
-                devices.buzzerOff();
-            } else {
-                // Nighttime: alarm enabled
-                // If IR is currently detecting motion, lock immediately
-                if (motionDetected && devices.getLockAngle() != LOCK_CLOSE_ANGLE) {
-                    devices.closeLock();
-                    devices.buzzerOn();
-                    Serial.println("IR_DETECTED");
-                }
-            }
+        } else {
+            devices.buzzerOff();
+            Serial.println(F("IR_CLEARED"));
         }
     }
-    
-    // Update previous alarm state for next iteration
+
     previousAlarmState = currentAlarmState;
-    
     delay(LOOP_DELAY);
 }

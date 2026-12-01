@@ -13,6 +13,8 @@ private:
 public:
     CommandHandler(DeviceController* dev, SensorManager* sens);
     void processCommand(String command);
+    void applyAutoModes();     // make light/alarm follow the LDR when auto is on
+    void printStatus();        // one-line snapshot of every state
 };
 
 
