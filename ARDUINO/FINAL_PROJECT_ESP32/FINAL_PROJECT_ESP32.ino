@@ -3,6 +3,7 @@
 #include "websocket_handler.h"
 #include "api_client.h"
 #include "serial_comm.h"
+#include <ESPmDNS.h>
 
 WiFiManager wifiManager;
 WebSocketHandler* wsHandler;
@@ -22,6 +23,12 @@ void setup() {
     
     wifiManager.connect(WIFI_SSID, WIFI_PASSWORD);
     
+    // Optional: the website can also use smarthome.local instead of the IP
+    if (MDNS.begin("smarthome")) {
+        MDNS.addService("ws", "tcp", WS_PORT);
+        Serial.println("mDNS: smarthome.local");
+    }
+
     wsHandler = new WebSocketHandler(WS_PORT);
     wsHandler->begin();
     
@@ -33,6 +40,8 @@ void setup() {
 
 void loop() {
     wsHandler->loop();
+    wifiManager.maintain();
+    apiClient->process();
     
     // Forward responses from Nano
     if (nanoComm.available()) {

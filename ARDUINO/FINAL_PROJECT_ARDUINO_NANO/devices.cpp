@@ -3,6 +3,7 @@
 
 DeviceController::DeviceController() {
     currentServoAngle = LOCK_CLOSE_ANGLE;
+    lightOn = false;
     autoLightMode = true;
     autoAlarmMode = true;
     alarmEnabled = true;
@@ -12,59 +13,64 @@ void DeviceController::init() {
     lockServo.attach(SERVO_PIN);
     pinMode(LED_PIN, OUTPUT);
     pinMode(BUZZER_PIN, OUTPUT);
-    
+
     lockServo.write(LOCK_CLOSE_ANGLE);
     digitalWrite(LED_PIN, LOW);
     digitalWrite(BUZZER_PIN, LOW);
 }
 
+// The old 500 ms delay() froze the IR sensor and serial input while the
+// servo moved, so the lock now just moves and reports straight away.
 void DeviceController::openLock() {
     lockServo.write(LOCK_OPEN_ANGLE);
     currentServoAngle = LOCK_OPEN_ANGLE;
-    delay(500);
-    Serial.println("LOCK_OPENED");
+    Serial.println(F("LOCK_OPENED"));
 }
 
 void DeviceController::closeLock() {
     lockServo.write(LOCK_CLOSE_ANGLE);
     currentServoAngle = LOCK_CLOSE_ANGLE;
-    delay(500);
-    Serial.println("LOCK_CLOSED");
+    Serial.println(F("LOCK_CLOSED"));
+}
+
+void DeviceController::setLight(bool on) {
+    lightOn = on;
+    digitalWrite(LED_PIN, on ? HIGH : LOW);
 }
 
 void DeviceController::turnLightOn() {
     autoLightMode = false;
-    digitalWrite(LED_PIN, HIGH);
-    Serial.println("LIGHT_ON");
+    setLight(true);
+    Serial.println(F("LIGHT_ON"));
 }
 
 void DeviceController::turnLightOff() {
     autoLightMode = false;
-    digitalWrite(LED_PIN, LOW);
-    Serial.println("LIGHT_OFF");
+    setLight(false);
+    Serial.println(F("LIGHT_OFF"));
 }
 
 void DeviceController::setAutoLightMode(bool mode) {
     autoLightMode = mode;
-    Serial.println(mode ? "AUTO_LIGHT_ON" : "AUTO_LIGHT_OFF");
+    Serial.println(mode ? F("AUTO_LIGHT_ON") : F("AUTO_LIGHT_OFF"));
 }
 
 void DeviceController::turnAlarmOn() {
     autoAlarmMode = false;
     alarmEnabled = true;
-    Serial.println("ALARM_ON");
+    Serial.println(F("ALARM_ON"));
 }
 
 void DeviceController::turnAlarmOff() {
     autoAlarmMode = false;
     alarmEnabled = false;
     buzzerOff();
-    Serial.println("ALARM_OFF");
+    Serial.println(F("ALARM_OFF"));
 }
 
 void DeviceController::setAutoAlarmMode(bool mode) {
     autoAlarmMode = mode;
-    Serial.println(mode ? "AUTO_ALARM_ON" : "AUTO_ALARM_OFF");
+    Serial.println(mode ? F("AUTO_ALARM_ON") : F("AUTO_ALARM_OFF"));
 }
 
 void DeviceController::setAlarmEnabled(bool enabled) {

@@ -142,6 +142,11 @@
             background: #1e3a8a;
             color: #93c5fd;
         }
+        .status-badge.alert {
+            background: #991b1b;
+            color: #fecaca;
+            animation: pulse 1s infinite;
+        }
         .status-indicator {
             width: 8px;
             height: 8px;
@@ -215,6 +220,9 @@
             box-shadow: 0 4px 6px rgba(0,0,0,0.1);
         }
         .voice-button {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
             width: 100%;
             padding: 24px;
             font-size: 18px;
@@ -556,19 +564,23 @@
         }
         
         /* Responsive */
+        .nav-item:focus-visible, .device-button:focus-visible, .tab:focus-visible,
+        .quick-action:focus-visible, button:focus-visible, input:focus-visible {
+            outline: 2px solid #10b981;
+            outline-offset: 2px;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            * { animation: none !important; transition: none !important; }
+        }
         @media (max-width: 768px) {
-            .nav-menu {
-                flex-direction: column;
-                gap: 0;
-            }
+            .nav-container { flex-wrap: wrap; justify-content: center; }
+            .nav-logo { padding: 12px 0 4px; font-size: 20px; }
+            .nav-menu { width: 100%; gap: 0; }
             .nav-item {
-                padding: 15px 20px;
-                border-bottom: none;
-                border-left: 3px solid transparent;
-            }
-            .nav-item.active {
-                border-bottom: none;
-                border-left-color: #10b981;
+                flex: 1;
+                text-align: center;
+                padding: 12px 8px;
+                font-size: 14px;
             }
             h1 {
                 font-size: 24px;
@@ -589,10 +601,10 @@
                 🏠 Smart Home System
             </div>
             <div class="nav-menu">
-                <div class="nav-item active" onclick="switchPage('control')">
+                <div class="nav-item active" role="button" tabindex="0" onclick="switchPage('control', this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
                     🎮 Control Panel
                 </div>
-                <div class="nav-item" onclick="switchPage('database')">
+                <div class="nav-item" role="button" tabindex="0" onclick="switchPage('database', this)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}">
                     📊 Database Logs
                 </div>
             </div>
@@ -613,6 +625,10 @@
                     <div id="voiceStatus" class="status-badge">
                         <span class="status-indicator"></span>
                         <span>Ready</span>
+                    </div>
+                    <div id="irStatus" class="status-badge">
+                        <span class="status-indicator"></span>
+                        <span id="irStatusText">Motion: --</span>
                     </div>
                     <div id="ldrStatus" class="status-badge">
                         <span class="status-indicator"></span>
@@ -767,8 +783,8 @@
             <div id="errorMsg" class="error" style="display: none;"></div>
 
             <div class="tabs">
-                <div class="tab active" onclick="switchDatabaseTab('commands')">Command Logs</div>
-                <div class="tab" onclick="switchDatabaseTab('sensors')">Sensor Logs</div>
+                <div class="tab active" role="button" tabindex="0" onclick="switchDatabaseTab('commands', this)">Command Logs</div>
+                <div class="tab" role="button" tabindex="0" onclick="switchDatabaseTab('sensors', this)">Sensor Logs</div>
             </div>
 
             <div class="content">
@@ -869,22 +885,22 @@ settingsToggle.addEventListener('click', () => {
 });
 
 // Database Tab Switching
-function switchDatabaseTab(tabName) {
+function switchDatabaseTab(tabName, el) {
     document.querySelectorAll('.tabs .tab').forEach(t => t.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
     
-    event.target.classList.add('active');
+    if (el) el.classList.add('active');
     document.getElementById(tabName).classList.add('active');
 }
 
 // Page Navigation
-function switchPage(pageName) {
+function switchPage(pageName, el) {
     currentPage = pageName;
     
     document.querySelectorAll('.nav-item').forEach(item => {
         item.classList.remove('active');
     });
-    event.target.classList.add('active');
+    if (el) el.classList.add('active');
     
     document.querySelectorAll('.page').forEach(page => {
         page.classList.remove('active');
@@ -903,84 +919,108 @@ function switchPage(pageName) {
             clearInterval(databaseRefreshInterval);
         }
         databaseRefreshInterval = setInterval(() => {
-            if (currentPage === 'database') {
+            if (currentPage === 'database' && !document.hidden) {
                 loadAllData();
             }
         }, 10000);
     }
 }
 
-// WebSocket Connection Handler (SINGLE INSTANCE)
-connectBtn.addEventListener('click', () => {
+// WebSocket connection: remembers the IP, reconnects by itself after a drop.
+// (The ESP32 now pings the page, so the old "# keepalive" message is gone.)
+let wantConnection = false;
+let reconnectTimer = null;
+let reconnectDelay = 1000;
+
+try { ipAddress.value = localStorage.getItem('esp32_ip') || ipAddress.value; } catch (e) {}
+
+function updateConnectionUI() {
+    const text = isConnected ? 'Connected' : (wantConnection ? 'Connecting...' : 'Disconnected');
+    connectionStatus.className = 'status-badge ' + (isConnected ? 'connected' : 'disconnected');
+    connectionStatus.innerHTML = `<span class="status-indicator"></span><span>${text}</span>`;
+    connectBtn.textContent = isConnected ? 'Disconnect' : (wantConnection ? 'Cancel' : 'Connect to ESP32');
+    recordBtn.disabled = !(isConnected && recognition);
+    ipAddress.disabled = wantConnection;
+}
+
+function openSocket() {
     const ip = ipAddress.value.trim();
     if (!ip) {
+        wantConnection = false;
+        updateConnectionUI();
         addLog('Enter ESP32 IP address', 'error');
         return;
     }
+    try { localStorage.setItem('esp32_ip', ip); } catch (e) {}
 
-    if (isConnected) {
-        if (ws) {
-            ws.close();
-            if (keepAliveInterval) {
-                clearInterval(keepAliveInterval);
-            }
+    addLog(`Connecting to ws://${ip}/ws`, '');
+    const socket = new WebSocket(`ws://${ip}/ws`);
+    ws = socket;
+    // Browsers wait a long time on an unreachable IP, so give up after 6 s
+    const timeout = setTimeout(() => {
+        if (socket.readyState === WebSocket.CONNECTING) socket.close();
+    }, 6000);
+
+    socket.onopen = () => {
+        clearTimeout(timeout);
+        isConnected = true;
+        reconnectDelay = 1000;
+        updateConnectionUI();
+        addLog('Connected to ESP32', '');
+    };
+    socket.onmessage = (event) => {
+        addLog(`← ${event.data}`, 'received');
+        handleMessage(event.data);
+    };
+    socket.onerror = () => addLog('Connection error', 'error');
+    socket.onclose = () => {
+        clearTimeout(timeout);
+        if (ws !== socket) return;
+        const wasConnected = isConnected;
+        isConnected = false;
+        updateConnectionUI();
+        if (wasConnected) addLog('Disconnected', '');
+        if (wantConnection) {
+            addLog(`Retrying in ${Math.round(reconnectDelay / 1000)}s`, '');
+            reconnectTimer = setTimeout(openSocket, reconnectDelay);
+            reconnectDelay = Math.min(reconnectDelay * 1.5, 10000);
         }
-        return;
-    }
+    };
+}
 
-    try {
-        addLog(`Connecting to ws://${ip}/ws`, '');
-        ws = new WebSocket(`ws://${ip}/ws`);
-
-        ws.onopen = () => {
-            isConnected = true;
-            connectionStatus.className = 'status-badge connected';
-            connectionStatus.innerHTML = '<span class="status-indicator"></span><span>Connected</span>';
-            connectBtn.textContent = 'Disconnect';
-            recordBtn.disabled = false;
-            ipAddress.disabled = true;
-            addLog('Connected to ESP32', '');
-            
-            // Set up keep-alive ping every 30 seconds
-            keepAliveInterval = setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        try {
-            // Send a comment that won't be processed as command
-            ws.send('# keepalive');
-        } catch (e) {
-            console.error('Keep-alive failed:', e);
-        }
-    }
-}, 30000);
-        };
-
-        ws.onmessage = (event) => {
-            addLog(`← ${event.data}`, 'received');
-            updateDeviceStates(event.data);
-        };
-
-        ws.onerror = (error) => {
-            addLog('Connection error', 'error');
-            console.error('WebSocket error:', error);
-        };
-
-        ws.onclose = () => {
-            isConnected = false;
-            connectionStatus.className = 'status-badge disconnected';
-            connectionStatus.innerHTML = '<span class="status-indicator"></span><span>Disconnected</span>';
-            connectBtn.textContent = 'Connect to ESP32';
-            recordBtn.disabled = true;
-            ipAddress.disabled = false;
-            addLog('Disconnected', '');
-            
-            if (keepAliveInterval) {
-                clearInterval(keepAliveInterval);
-            }
-        };
-    } catch (error) {
-        addLog(`Error: ${error}`, 'error');
+connectBtn.addEventListener('click', () => {
+    if (wantConnection) {
+        wantConnection = false;
+        clearTimeout(reconnectTimer);
+        if (ws) ws.close();
+        isConnected = false;
+        updateConnectionUI();
+        addLog('Disconnected', '');
+    } else {
+        wantConnection = true;
+        updateConnectionUI();
+        openSocket();
     }
 });
+
+// Turns what was heard ("Turn on the lights.") into the exact command the Nano
+// expects ("open light"). Returns null if no device was recognised.
+function normalizeVoice(text) {
+    const t = text.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const auto = /\bauto(matic|matically)?\b/.test(t);
+    const off = /\b(off|close|closed|disable|stop)\b/.test(t);
+    if (/\b(un)?lock(ed)?\b|\bdoor\b/.test(t) && !auto) {
+        return /\b(unlock|open|unlocked)\b/.test(t) ? 'open lock' : 'close lock';
+    }
+    const device = /\blights?\b/.test(t) ? 'light' : (/\balarm\b/.test(t) ? 'alarm' : null);
+    if (!device) return null;
+    if (auto) return `auto ${device} ${off ? 'off' : 'on'}`;
+    return `${off ? 'close' : 'open'} ${device}`;
+}
+
+if (!window.isSecureContext) {
+    addLog('Voice needs HTTPS or localhost in most browsers. Buttons still work.', 'error');
+}
 
 // Speech Recognition Setup
 const SpeechRecognitionClass = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1019,10 +1059,19 @@ if (!SpeechRecognitionClass) {
     };
 
     recognition.onresult = (event) => {
-        const speechResult = event.results[0][0].transcript;
-        transcript.textContent = speechResult;
-        addLog(`Recognized: "${speechResult}"`, '');
-        sendCommand(speechResult);
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+            const result = event.results[i];
+            const heard = result[0].transcript;
+            transcript.textContent = heard;
+            if (!result.isFinal) continue;      // never act on partial text
+            addLog(`Recognized: "${heard}"`, '');
+            const cmd = normalizeVoice(heard);
+            if (cmd) {
+                sendCommand(cmd, 'voice');
+            } else {
+                addLog('Command not understood. Try "open lock" or "light on".', 'error');
+            }
+        }
     };
 
     recognition.onerror = (event) => {
@@ -1055,40 +1104,25 @@ function resetRecordButton() {
     }
 }
 
-// Voice button events
-recordBtn.addEventListener('mousedown', () => {
+// Voice button: hold to speak
+function startVoice() {
     if (recognition && !isRecording && isConnected) {
-        recognition.start();
+        try { recognition.start(); } catch (e) { /* already starting */ }
     }
-});
+}
+function stopVoice() {
+    if (recognition && isRecording) recognition.stop();
+}
+recordBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); startVoice(); });
+['pointerup', 'pointerleave', 'pointercancel'].forEach(n => recordBtn.addEventListener(n, stopVoice));
+recordBtn.addEventListener('contextmenu', (e) => e.preventDefault());
 
-recordBtn.addEventListener('mouseup', () => {
-    if (recognition && isRecording) {
-        recognition.stop();
-    }
-});
-
-recordBtn.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    if (recognition && !isRecording && isConnected) {
-        recognition.start();
-    }
-});
-
-recordBtn.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    if (recognition && isRecording) {
-        recognition.stop();
-    }
-});
-
-// Send command function
-function sendCommand(text) {
+// Send command function ("voice:" tells the ESP32 to log it as a voice command)
+function sendCommand(text, source) {
     if (ws && ws.readyState === WebSocket.OPEN) {
         try {
-            ws.send(text);
+            ws.send(source === 'voice' ? `voice:${text}` : text);
             addLog(`→ ${text}`, 'sent');
-            updateDeviceStatesFromCommand(text);
         } catch (error) {
             addLog(`Send error: ${error}`, 'error');
         }
@@ -1097,151 +1131,86 @@ function sendCommand(text) {
     }
 }
 
-// Update device states from command
-function updateDeviceStatesFromCommand(cmd) {
-    cmd = cmd.toLowerCase();
-    
-    if (cmd.includes('open lock') || cmd.includes('unlock')) {
-        deviceStates.lock = true;
-        lockDevice.classList.add('active');
-        lockDevice.querySelector('.device-status').textContent = 'Unlocked';
-        lockDevice.querySelector('.device-icon').textContent = '🔓';
-    } else if (cmd.includes('close lock') || cmd.includes('lock')) {
-        deviceStates.lock = false;
-        lockDevice.classList.remove('active');
-        lockDevice.querySelector('.device-status').textContent = 'Locked';
-        lockDevice.querySelector('.device-icon').textContent = '🔒';
-    }
-    
-    if (cmd.includes('open light') || cmd.includes('light on')) {
-        deviceStates.autoLight = false;
-        autoLightDevice.classList.remove('active');
-        autoLightStatus.textContent = 'Off';
-    } else if (cmd.includes('close light') || cmd.includes('light off')) {
-        deviceStates.autoLight = false;
-        autoLightDevice.classList.remove('active');
-        autoLightStatus.textContent = 'Off';
-    }
-    
-    if (cmd.includes('auto light on') || cmd === 'auto light') {
-        deviceStates.autoLight = true;
-        autoLightDevice.classList.add('active');
-        autoLightStatus.textContent = 'On';
-    } else if (cmd.includes('auto light off')) {
-        deviceStates.autoLight = false;
-        autoLightDevice.classList.remove('active');
-        autoLightStatus.textContent = 'Off';
-    }
-    
-    if (cmd.includes('open alarm') || cmd.includes('alarm on')) {
-        deviceStates.autoAlarm = false;
-        autoAlarmDevice.classList.remove('active');
-        autoAlarmStatus.textContent = 'Off';
-    } else if (cmd.includes('close alarm') || cmd.includes('alarm off')) {
-        deviceStates.autoAlarm = false;
-        autoAlarmDevice.classList.remove('active');
-        autoAlarmStatus.textContent = 'Off';
-    }
-    
-    if (cmd.includes('auto alarm on') || cmd === 'auto alarm') {
-        deviceStates.autoAlarm = true;
-        autoAlarmDevice.classList.add('active');
-        autoAlarmStatus.textContent = 'On';
-    } else if (cmd.includes('auto alarm off')) {
-        deviceStates.autoAlarm = false;
-        autoAlarmDevice.classList.remove('active');
-        autoAlarmStatus.textContent = 'Off';
-    }
+// UI helpers
+function setDevice(el, on, text, icon) {
+    el.classList.toggle('active', on);
+    el.querySelector('.device-status').textContent = text;
+    if (icon) el.querySelector('.device-icon').textContent = icon;
+}
+function setLock(open) {
+    deviceStates.lock = open;
+    setDevice(lockDevice, open, open ? 'Unlocked' : 'Locked', open ? '🔓' : '🔒');
+}
+function setLight(on, note) {
+    deviceStates.light = on;
+    setDevice(lightDevice, on, (on ? 'On' : 'Off') + (note || ''));
+}
+function setAlarm(on, note) {
+    deviceStates.alarm = on;
+    setDevice(alarmDevice, on, (on ? 'On' : 'Off') + (note || ''));
+    if (!on) setMotion(false, true);        // alarm off also silences the buzzer
+}
+function setAutoLight(on) {
+    deviceStates.autoLight = on;
+    setDevice(autoLightDevice, on, on ? 'On' : 'Off');
+}
+function setAutoAlarm(on) {
+    deviceStates.autoAlarm = on;
+    setDevice(autoAlarmDevice, on, on ? 'On' : 'Off');
+}
+function setMotion(detected, quiet) {
+    const irStatus = document.getElementById('irStatus');
+    const irText = document.getElementById('irStatusText');
+    if (quiet && !irStatus.classList.contains('alert')) return;
+    irStatus.className = 'status-badge' + (detected ? ' alert' : '');
+    irText.textContent = detected ? 'Motion detected!' : 'Motion: clear';
+}
+function setDaylight(day) {
+    ldrStatus.className = 'status-badge ' + (day ? 'daytime' : 'nighttime');
+    ldrStatusText.textContent = day ? 'Daytime' : 'Nighttime';
+    ldrValue.textContent = day ? 'Light Detected' : 'Dark';
+    // Auto modes follow the light sensor (same rule the Nano applies)
+    if (deviceStates.autoLight) setLight(!day, ' (Auto)');
+    if (deviceStates.autoAlarm) setAlarm(!day, ' (Auto)');
 }
 
-// Update device states from ESP32 messages
-function updateDeviceStates(message) {
-    message = message.toUpperCase();
-    
-    if (message.includes('LOCK_OPENED')) {
-        deviceStates.lock = true;
-        lockDevice.classList.add('active');
-        lockDevice.querySelector('.device-status').textContent = 'Unlocked';
-        lockDevice.querySelector('.device-icon').textContent = '🔓';
-    } else if (message.includes('LOCK_CLOSED')) {
-        deviceStates.lock = false;
-        lockDevice.classList.remove('active');
-        lockDevice.querySelector('.device-status').textContent = 'Locked';
-        lockDevice.querySelector('.device-icon').textContent = '🔒';
+// Messages from the ESP32/Nano. Exact matches only: "LIGHT_ON" used to match
+// inside "AUTO_LIGHT_ON" and flip the wrong button.
+function handleMessage(raw) {
+    const msg = String(raw).trim();
+
+    if (msg.startsWith('STATUS ')) {            // full snapshot, sent on connect/reset
+        const s = {};
+        msg.slice(7).split(' ').forEach(pair => {
+            const [k, v] = pair.split('=');
+            s[k] = v;
+        });
+        setLock(s.lock === 'open');
+        setAutoLight(s.autolight === 'on');
+        setAutoAlarm(s.autoalarm === 'on');
+        setLight(s.light === 'on');
+        setAlarm(s.alarm === 'on');
+        setDaylight(s.ldr === 'day');
+        setMotion(s.ir === 'detected');
+        return;
     }
-    
-    if (message.includes('LIGHT_ON')) {
-        deviceStates.light = true;
-        lightDevice.classList.add('active');
-        lightDevice.querySelector('.device-status').textContent = 'On';
-    } else if (message.includes('LIGHT_OFF')) {
-        deviceStates.light = false;
-        lightDevice.classList.remove('active');
-        lightDevice.querySelector('.device-status').textContent = 'Off';
-    }
-    
-    if (message.includes('AUTO_LIGHT_ON')) {
-        deviceStates.autoLight = true;
-        autoLightDevice.classList.add('active');
-        autoLightStatus.textContent = 'On';
-    } else if (message.includes('AUTO_LIGHT_OFF')) {
-        deviceStates.autoLight = false;
-        autoLightDevice.classList.remove('active');
-        autoLightStatus.textContent = 'Off';
-    }
-    
-    if (message.includes('ALARM_ON')) {
-        deviceStates.alarm = true;
-        alarmDevice.classList.add('active');
-        alarmStatus.textContent = 'On';
-    } else if (message.includes('ALARM_OFF')) {
-        deviceStates.alarm = false;
-        alarmDevice.classList.remove('active');
-        alarmStatus.textContent = 'Off';
-    }
-    
-    if (message.includes('AUTO_ALARM_ON')) {
-        deviceStates.autoAlarm = true;
-        autoAlarmDevice.classList.add('active');
-        autoAlarmStatus.textContent = 'On';
-    } else if (message.includes('AUTO_ALARM_OFF')) {
-        deviceStates.autoAlarm = false;
-        autoAlarmDevice.classList.remove('active');
-        autoAlarmStatus.textContent = 'Off';
-    }
-    
-    if (message.includes('LDR_DAYTIME')) {
-        ldrStatus.className = 'status-badge daytime';
-        ldrStatusText.textContent = 'Daytime';
-        ldrValue.textContent = 'Light Detected';
-        
-        if (deviceStates.autoLight) {
-            deviceStates.light = false;
-            lightDevice.classList.remove('active');
-            lightDevice.querySelector('.device-status').textContent = 'Off (Auto)';
-        }
-        
-        if (deviceStates.autoAlarm) {
-            deviceStates.alarm = false;
-            alarmDevice.classList.remove('active');
-            alarmStatus.textContent = 'Off (Auto)';
-        }
-    } else if (message.includes('LDR_NIGHTTIME')) {
-        ldrStatus.className = 'status-badge nighttime';
-        ldrStatusText.textContent = 'Nighttime';
-        ldrValue.textContent = 'Dark';
-        
-        if (deviceStates.autoLight) {
-            deviceStates.light = true;
-            lightDevice.classList.add('active');
-            lightDevice.querySelector('.device-status').textContent = 'On (Auto)';
-        }
-        
-        if (deviceStates.autoAlarm) {
-            deviceStates.alarm = true;
-            alarmDevice.classList.add('active');
-            alarmStatus.textContent = 'On (Auto)';
-        }
+
+    switch (msg.toUpperCase()) {
+        case 'LOCK_OPENED': setLock(true); break;
+        case 'LOCK_CLOSED': setLock(false); break;
+        case 'LIGHT_ON': setAutoLight(false); setLight(true); break;
+        case 'LIGHT_OFF': setAutoLight(false); setLight(false); break;
+        case 'AUTO_LIGHT_ON': setAutoLight(true); break;
+        case 'AUTO_LIGHT_OFF': setAutoLight(false); break;
+        case 'ALARM_ON': setAutoAlarm(false); setAlarm(true); break;
+        case 'ALARM_OFF': setAutoAlarm(false); setAlarm(false); break;
+        case 'AUTO_ALARM_ON': setAutoAlarm(true); break;
+        case 'AUTO_ALARM_OFF': setAutoAlarm(false); break;
+        case 'LDR_DAYTIME': setDaylight(true); break;
+        case 'LDR_NIGHTTIME': setDaylight(false); break;
+        case 'IR_DETECTED': setMotion(true); break;
+        case 'IR_CLEARED': setMotion(false); break;
+        case 'UNKNOWN_COMMAND': addLog('The Nano did not recognise that command', 'error'); break;
     }
 }
 
@@ -1310,6 +1279,10 @@ function addLog(msg, type) {
 }
 
 // Database Functions with Mobile Support
+function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
 async function loadStatistics() {
     try {
         console.log('📊 Loading statistics from:', `${API_URL}/statistics`);
@@ -1415,10 +1388,10 @@ async function loadCommands() {
                 html += `
                     <tr>
                         <td>#${cmd.id}</td>
-                        <td>${cmd.timestamp}</td>
-                        <td><strong>${cmd.command}</strong></td>
-                        <td><span class="badge ${cmd.source}">${cmd.source}</span></td>
-                        <td>${cmd.status}</td>
+                        <td>${esc(cmd.timestamp)}</td>
+                        <td><strong>${esc(cmd.command)}</strong></td>
+                        <td><span class="badge ${esc(cmd.source)}">${esc(cmd.source)}</span></td>
+                        <td>${esc(cmd.status)}</td>
                     </tr>
                 `;
             });
@@ -1432,7 +1405,7 @@ async function loadCommands() {
         if (error.name === 'AbortError') {
             commandsDiv.innerHTML = '<p style="text-align: center; color: #fca5a5; padding: 40px;">⏱️ Request timeout - check your network connection</p>';
         } else {
-            commandsDiv.innerHTML = `<p style="text-align: center; color: #fca5a5; padding: 40px;">❌ Error: ${error.message}</p>`;
+            commandsDiv.innerHTML = `<p style="text-align: center; color: #fca5a5; padding: 40px;">❌ Error: ${esc(error.message)}</p>`;
         }
     }
 }
@@ -1489,10 +1462,10 @@ async function loadSensors() {
                 html += `
                     <tr>
                         <td>#${sensor.id}</td>
-                        <td>${sensor.timestamp}</td>
-                        <td><strong>${sensor.sensor_name}</strong></td>
-                        <td><span class="badge ${sensor.event_type}">${sensor.event_type}</span></td>
-                        <td>${sensor.details || '-'}</td>
+                        <td>${esc(sensor.timestamp)}</td>
+                        <td><strong>${esc(sensor.sensor_name)}</strong></td>
+                        <td><span class="badge ${esc(sensor.event_type)}">${esc(sensor.event_type)}</span></td>
+                        <td>${esc(sensor.details) || '-'}</td>
                     </tr>
                 `;
             });
@@ -1506,7 +1479,7 @@ async function loadSensors() {
         if (error.name === 'AbortError') {
             sensorsDiv.innerHTML = '<p style="text-align: center; color: #fca5a5; padding: 40px;">⏱️ Request timeout - check your network connection</p>';
         } else {
-            sensorsDiv.innerHTML = `<p style="text-align: center; color: #fca5a5; padding: 40px;">❌ Error: ${error.message}<br><br>Make sure Flask server is running and accessible at:<br><code style="color: #3b82f6;">${API_URL}</code></p>`;
+            sensorsDiv.innerHTML = `<p style="text-align: center; color: #fca5a5; padding: 40px;">❌ Error: ${esc(error.message)}<br><br>Make sure Flask server is running and accessible at:<br><code style="color: #3b82f6;">${API_URL}</code></p>`;
         }
     }
 }

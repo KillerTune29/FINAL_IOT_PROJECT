@@ -1,46 +1,43 @@
 #include "sensors.h"
 
 SensorManager::SensorManager() {
-    lastDaytimeState = true;
-    lastIRState = HIGH;
+    daytime = true;
+    pendingDaytime = true;
+    pendingSince = 0;
     lastLDRCheck = 0;
+    lastIRState = HIGH;
 }
 
 void SensorManager::init() {
     pinMode(IR_PIN, INPUT);
     pinMode(LDR_PIN, INPUT);
-    
+
     // Read initial states to avoid false triggers
     delay(50);
     lastIRState = digitalRead(IR_PIN);
-    lastDaytimeState = (digitalRead(LDR_PIN) == LOW);
+    daytime = (digitalRead(LDR_PIN) == LOW);
+    pendingDaytime = daytime;
 }
 
-bool SensorManager::isDaytime() {
-    return (digitalRead(LDR_PIN) == LOW);
-}
+// Samples the LDR module and only reports a change after the new reading
+// has been stable for LDR_STABLE_MS. Reporting and acting now happen from
+// this one place, so the ESP32 always hears about every day/night change.
+bool SensorManager::updateLDR(unsigned long now) {
+    if (now - lastLDRCheck < LDR_CHECK_INTERVAL) return false;
+    lastLDRCheck = now;
 
-void SensorManager::checkLDR(unsigned long currentMillis) {
-    if (currentMillis - lastLDRCheck >= LDR_CHECK_INTERVAL) {
-        lastLDRCheck = currentMillis;
-        
-        bool currentDaytime = isDaytime();
-        if (currentDaytime != lastDaytimeState) {
-            lastDaytimeState = currentDaytime;
-            
-            if (currentDaytime) {
-                Serial.println("LDR_DAYTIME");
-            } else {
-                Serial.println("LDR_NIGHTTIME");
-            }
-        }
+    bool raw = (digitalRead(LDR_PIN) == LOW);
+    if (raw == daytime) {
+        pendingDaytime = daytime;          // back to normal, forget the blip
+        return false;
     }
-}
-
-bool SensorManager::hasLDRStateChanged() {
-    bool currentState = isDaytime();
-    if (currentState != lastDaytimeState) {
-        lastDaytimeState = currentState;
+    if (raw != pendingDaytime) {           // new candidate, start timing it
+        pendingDaytime = raw;
+        pendingSince = now;
+        return false;
+    }
+    if (now - pendingSince >= LDR_STABLE_MS) {
+        daytime = raw;
         return true;
     }
     return false;
@@ -51,16 +48,12 @@ bool SensorManager::isMotionDetected() {
 }
 
 bool SensorManager::hasIRStateChanged() {
-    int currentState = digitalRead(IR_PIN);
+    bool currentState = digitalRead(IR_PIN);
     if (currentState != lastIRState) {
         lastIRState = currentState;
         return true;
     }
     return false;
-}
-
-void SensorManager::updateIRState() {
-    lastIRState = digitalRead(IR_PIN);
 }
 
 int SensorManager::getIRState() {

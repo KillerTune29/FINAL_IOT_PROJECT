@@ -7,28 +7,24 @@
 
 class SensorManager {
 private:
-    bool lastDaytimeState;
-    bool lastIRState;
+    bool daytime;              // debounced day/night state
+    bool pendingDaytime;       // raw reading waiting to become stable
+    unsigned long pendingSince;
     unsigned long lastLDRCheck;
-    
+    bool lastIRState;
+
 public:
     SensorManager();
     void init();
-    
+
     // LDR sensor
-    bool isDaytime();
-    void checkLDR(unsigned long currentMillis);
-    bool hasLDRStateChanged();
-    
+    bool isDaytime() { return daytime; }
+    bool updateLDR(unsigned long now);   // true once, when day/night really changed
+
     // IR sensor
     bool isMotionDetected();
     bool hasIRStateChanged();
-    void updateIRState();
     int getIRState();
-
-    void updateDaytimeState(bool state) { lastDaytimeState = state; }
 };
-
-
 
 #endif
